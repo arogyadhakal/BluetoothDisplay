@@ -41,13 +41,13 @@ Only turn it off if you accept this. Read the source and build the app yourself 
 
 **Bluetooth devices:** the app shows the battery level that Windows itself reports, the same one as in **Settings > Bluetooth & devices**. Bluetooth LE devices with the standard battery service and most hands-free headsets report one. Devices that only share it through the maker's own app appear as "battery not reported".
 
-**Logitech devices on a USB receiver:** Windows does not know these levels, so the app asks the device directly using Logitech's HID++ 2.0 protocol. Tested with a G502 LIGHTSPEED on a Lightspeed receiver. Other Lightspeed, Unifying and Bolt devices that support HID++ 2.0 should work too. Some mice report only a voltage, so their percentage is an estimate and can differ a little from G HUB. A sleeping mouse keeps its last known level for 30 minutes.
+**Logitech devices on a USB receiver:** Windows does not know these levels, so the app asks the device directly using Logitech's HID++ 2.0 protocol. Tested with a G502 LIGHTSPEED on a Lightspeed receiver. Other Lightspeed, Unifying and Bolt devices that support HID++ 2.0 should work too. Some mice report only a voltage, so their percentage is an estimate and can differ a little from G HUB. A mouse that lies still goes to sleep and cannot answer, so it may only show up once you move it. After that it keeps its last known level for 12 hours. If you pair another device to the receiver, restart the app.
 
 Wireless receivers from other brands are not supported, because each brand uses its own protocol.
 
 ## Power use
 
-The app sleeps between refreshes (every 60 seconds by default) and only redraws when a level changes. It asks Logitech devices every 5 minutes, or at each refresh while one is not answering.
+The app sleeps between refreshes (every 60 seconds by default) and only redraws when a level changes. It asks Logitech devices every 5 minutes, or at each refresh until a new one has answered.
 
 ## Command line options
 

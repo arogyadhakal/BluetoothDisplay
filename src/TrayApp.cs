@@ -22,12 +22,15 @@ namespace BluetoothBatteryTray
         static int Main(string[] args)
         {
             bool demo = args.Contains("--demo");
-            Func<IEnumerable<List<BtDevice>>> source = demo ? (Func<IEnumerable<List<BtDevice>>>)DemoDevices : RealDevices;
+            // "source" answers at once; "poll" may wait a while for a dozing mouse to wake up.
+            Func<List<BtDevice>> source = demo ? (Func<List<BtDevice>>)DemoDevices : RealDevices;
+            Action poll = demo ? (Action)delegate { } : LogitechDevices.Poll;
 
             // Prints what the app sees and exits. Pipe or redirect the output to read it.
             if (args.Contains("--list"))
             {
-                foreach (BtDevice d in source().Last())
+                poll();
+                foreach (BtDevice d in source())
                     Console.WriteLine("{0}\t{1}", d.Address, TrayApp.Describe(d));
                 return 0;
             }
@@ -42,29 +45,22 @@ namespace BluetoothBatteryTray
                 if (!first) return 0;
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                var app = new TrayApp(Settings.Load(configPath), source);
+                var app = new TrayApp(Settings.Load(configPath), source, poll);
                 if (args.Contains("--settings")) app.OpenSettingsWhenReady();
                 Application.Run(app);
             }
             return 0;
         }
 
-        // Each refresh gives the quick answer first, then one that includes slower Logitech devices.
-        static IEnumerable<List<BtDevice>> RealDevices()
+        static List<BtDevice> RealDevices()
         {
-            List<BtDevice> bluetooth = BluetoothDevices.Read();
-            yield return Sorted(bluetooth.Concat(LogitechDevices.Cached));
-            yield return Sorted(bluetooth.Concat(LogitechDevices.Read()));
+            return BluetoothDevices.Read().Concat(LogitechDevices.Cached)
+                .OrderBy(d => d.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
-        static List<BtDevice> Sorted(IEnumerable<BtDevice> devices)
+        static List<BtDevice> DemoDevices()
         {
-            return devices.OrderBy(d => d.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
-        }
-
-        static IEnumerable<List<BtDevice>> DemoDevices()
-        {
-            yield return new List<BtDevice>
+            return new List<BtDevice>
             {
                 new BtDevice { Address = "000000000001", Name = "Demo headphones", Battery = 80, Connected = true },
                 new BtDevice { Address = "000000000002", Name = "Demo keyboard", Battery = 100, Connected = true },
@@ -78,7 +74,8 @@ namespace BluetoothBatteryTray
     public sealed class TrayApp : ApplicationContext
     {
         readonly Settings settings;
-        readonly Func<IEnumerable<List<BtDevice>>> source;
+        readonly Func<List<BtDevice>> source;
+        readonly Action poll;
         readonly ContextMenuStrip menu = new ContextMenuStrip();
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         // Reused, never replaced: Windows forgets that an icon was pinned to the taskbar if it is recreated.
@@ -89,12 +86,13 @@ namespace BluetoothBatteryTray
         readonly SynchronizationContext ui;
         MiniBar miniBar;
         SettingsForm settingsForm;
-        bool refreshing, exiting;
+        bool polling, exiting;
 
-        public TrayApp(Settings settings, Func<IEnumerable<List<BtDevice>>> source)
+        public TrayApp(Settings settings, Func<List<BtDevice>> source, Action poll)
         {
             this.settings = settings;
             this.source = source;
+            this.poll = poll;
             ui = SynchronizationContext.Current;    // installed by the controls created above
             menu.Opening += delegate { hover.HidePanel(); BuildMenu(); };
             // Icons are left alone while the menu is open: removing the icon that owns the menu closes it.
@@ -126,21 +124,27 @@ namespace BluetoothBatteryTray
         {
             timer.Interval = settings.RefreshSeconds * 1000;
             timer.Start();
-            if (refreshing) return;
-            refreshing = true;
+            ThreadPool.QueueUserWorkItem(delegate { Publish(); });
+            if (polling) return;
+            polling = true;
             ThreadPool.QueueUserWorkItem(delegate
             {
-                try
-                {
-                    foreach (List<BtDevice> devices in source())
-                    {
-                        List<BtDevice> found = devices.Where(d => d.Connected).ToList();
-                        ui.Post(delegate { ShowDevices(found); }, null);
-                    }
-                }
-                catch (Exception) { /* keep showing the last reading and try again next time */ }
-                ui.Post(delegate { refreshing = false; }, null);
+                try { poll(); }
+                catch (Exception) { /* try again next time */ }
+                Publish();
+                ui.Post(delegate { polling = false; }, null);
             });
+        }
+
+        /// <summary>Reads what is known now and hands it to the user interface. Runs in the background.</summary>
+        void Publish()
+        {
+            try
+            {
+                List<BtDevice> found = source().Where(d => d.Connected).ToList();
+                ui.Post(delegate { ShowDevices(found); }, null);
+            }
+            catch (Exception) { /* keep showing the last reading */ }
         }
 
         void ShowDevices(List<BtDevice> devices)
