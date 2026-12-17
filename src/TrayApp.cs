@@ -98,6 +98,11 @@ namespace BluetoothBatteryTray
             menu.Opening += delegate { hover.HidePanel(); BuildMenu(); };
             // Icons are left alone while the menu is open: removing the icon that owns the menu closes it.
             menu.Closed += delegate { UpdateDisplays(); };
+            // Windows Forms lets a tray menu slide behind the taskbar, so move it fully above.
+            menu.Opened += delegate
+            {
+                menu.Location = BatteryPanel.Clamp(menu.Location, menu.Size, Screen.FromPoint(Cursor.Position).WorkingArea);
+            };
             // Keep the menu open while device check marks are being clicked.
             menu.Closing += delegate(object sender, ToolStripDropDownClosingEventArgs e)
             {
@@ -203,21 +208,21 @@ namespace BluetoothBatteryTray
             foreach (KeyValuePair<string, Tuple<int?, string>> entry in wanted)
             {
                 // Batteries change rarely, so most refreshes have nothing to redraw.
-                string look = entry.Value + "|" + settings.LowThreshold + "|" + lightTaskbar + "|" + settings.ListOnHover;
+                string look = entry.Value + "|" + settings.LowThreshold + "|" + lightTaskbar + "|" + settings.OneIconPerDevice;
                 NotifyIcon icon;
                 if (icons.TryGetValue(entry.Key, out icon) && look.Equals(icon.Tag)) continue;
                 if (icon == null)
                 {
                     icons[entry.Key] = icon = new NotifyIcon { ContextMenuStrip = menu };
                     icon.MouseClick += OpenMenuOnLeftClick;
-                    icon.MouseMove += delegate { if (settings.ListOnHover && !menu.Visible) hover.PointerOnIcon(); };
+                    icon.MouseMove += delegate { if (!settings.OneIconPerDevice && !menu.Visible) hover.PointerOnIcon(); };
                 }
                 Icon previous = icon.Icon;
                 icon.Icon = IconPainter.Draw(entry.Value.Item1, settings.LowThreshold, lightTaskbar);
                 IconPainter.Destroy(previous);
                 string text = entry.Value.Item2;
-                // The list on hover replaces the standard tooltip, which appears late and has a length limit.
-                icon.Text = settings.ListOnHover ? "" : text.Length <= 63 ? text : text.Substring(0, 60) + "...";
+                // With a single icon the hover list replaces the standard tooltip, which is slow and short.
+                icon.Text = !settings.OneIconPerDevice ? "" : text.Length <= 63 ? text : text.Substring(0, 60) + "...";
                 icon.Visible = true;
                 icon.Tag = look;
             }
@@ -272,7 +277,8 @@ namespace BluetoothBatteryTray
                 menu.Items.Add(item);
             }
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Settings...", null, delegate { OpenSettings(); });
+            // Posted so the menu finishes handling the click before the window starts taking input.
+            menu.Items.Add("Settings...", null, delegate { ui.Post(delegate { OpenSettings(); }, null); });
             menu.Items.Add("Exit", null, delegate { ExitThread(); });
         }
 

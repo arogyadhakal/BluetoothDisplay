@@ -4,9 +4,9 @@ A small Windows tray app that shows the battery percentage of your connected Blu
 
 - The tray icon is the battery number. It turns red when the battery is low.
 - Click or right-click the icon to choose which devices are shown, or to open Settings.
-- Point at the icon to see every shown device at once, without the usual tooltip delay. You can turn this off in Settings.
+- Choose one of two icon styles in Settings: **one icon per device**, or **one icon with the lowest battery** that lists every shown device as soon as you point at it.
 - An optional mini bar floats near the taskbar with all shown devices. Turn it on in Settings, drag it where you want it, and right-click it for the menu. It hides while a full screen app is running.
-- Settings also covers one icon per device or a single icon with the lowest battery, the refresh interval, low battery notifications, and starting with Windows.
+- Settings also covers the refresh interval, low battery notifications, and starting with Windows.
 
 ## Build and run
 
@@ -18,6 +18,8 @@ Nothing needs installing. The build uses the C# compiler that is included with W
 ```
 
 Windows 11 puts new tray icons behind the `^` arrow. To keep the icon visible, drag it from there onto the taskbar, or use the link in Settings.
+
+The app is not code signed, so Windows may block a build when Smart App Control is on (**Windows Security > App & browser control**). Windows has no exception for a single app.
 
 ## Which devices work
 

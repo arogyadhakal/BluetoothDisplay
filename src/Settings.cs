@@ -10,11 +10,11 @@ namespace BluetoothBatteryTray
     public sealed class Settings
     {
         public List<string> HiddenDevices = new List<string>();
+        // One icon per device, or else a single icon with the lowest battery and a list on hover.
         public bool OneIconPerDevice = true;
         public int RefreshSeconds = 60;
         public bool NotifyWhenLow = true;
         public int LowThreshold = 20;
-        public bool ListOnHover = true;
         public bool ShowMiniBar = false;
         public int? BarRight, BarBottom;    // where the mini bar was dragged to; null for the default spot
 

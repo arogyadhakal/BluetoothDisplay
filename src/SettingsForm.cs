@@ -18,7 +18,6 @@ namespace BluetoothBatteryTray
         readonly CheckedListBox deviceList = new CheckedListBox();
         readonly RadioButton perDevice = new RadioButton();
         readonly RadioButton single = new RadioButton();
-        readonly CheckBox hover = new CheckBox();
         readonly CheckBox miniBar = new CheckBox();
         readonly NumericUpDown refresh = new NumericUpDown();
         readonly CheckBox notify = new CheckBox();
@@ -58,7 +57,7 @@ namespace BluetoothBatteryTray
 
             layout.Controls.Add(Heading("Tray icons"));
             perDevice.Text = "One icon per device";
-            single.Text = "One icon, showing the lowest battery";
+            single.Text = "One icon with the lowest battery; point at it to list all shown devices";
             perDevice.AutoSize = single.AutoSize = true;
             perDevice.Checked = settings.OneIconPerDevice;
             single.Checked = !settings.OneIconPerDevice;
@@ -76,13 +75,10 @@ namespace BluetoothBatteryTray
             };
             layout.Controls.Add(taskbarLink);
 
-            layout.Controls.Add(Heading("More ways to see batteries"));
-            hover.Text = "List all shown devices as soon as I point at an icon";
+            layout.Controls.Add(Heading("Mini bar"));
             miniBar.Text = "Show a floating mini bar near the taskbar (drag to move)";
-            hover.AutoSize = miniBar.AutoSize = true;
-            hover.Checked = settings.ListOnHover;
+            miniBar.AutoSize = true;
             miniBar.Checked = settings.ShowMiniBar;
-            layout.Controls.Add(hover);
             layout.Controls.Add(miniBar);
 
             layout.Controls.Add(Heading("Updates and alerts"));
@@ -133,7 +129,6 @@ namespace BluetoothBatteryTray
             for (int i = 0; i < deviceList.Items.Count; i++)
                 settings.SetVisible(((DeviceItem)deviceList.Items[i]).Address, deviceList.GetItemChecked(i));
             settings.OneIconPerDevice = perDevice.Checked;
-            settings.ListOnHover = hover.Checked;
             settings.ShowMiniBar = miniBar.Checked;
             settings.RefreshSeconds = (int)refresh.Value;
             settings.NotifyWhenLow = notify.Checked;
