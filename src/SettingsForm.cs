@@ -18,6 +18,8 @@ namespace BluetoothBatteryTray
         readonly CheckedListBox deviceList = new CheckedListBox();
         readonly RadioButton perDevice = new RadioButton();
         readonly RadioButton single = new RadioButton();
+        readonly CheckBox hover = new CheckBox();
+        readonly CheckBox miniBar = new CheckBox();
         readonly NumericUpDown refresh = new NumericUpDown();
         readonly CheckBox notify = new CheckBox();
         readonly NumericUpDown threshold = new NumericUpDown();
@@ -51,9 +53,7 @@ namespace BluetoothBatteryTray
             deviceList.CheckOnClick = true;
             deviceList.IntegralHeight = false;
             deviceList.Size = new Size(Font.Height * 24, Font.Height * 7);
-            foreach (BtDevice d in devices)
-                deviceList.Items.Add(new DeviceItem { Address = d.Address, Text = TrayApp.Describe(d) },
-                    settings.IsVisible(d.Address));
+            AddDevices(devices);
             layout.Controls.Add(deviceList);
 
             layout.Controls.Add(Heading("Tray icons"));
@@ -75,6 +75,15 @@ namespace BluetoothBatteryTray
                 Process.Start(new ProcessStartInfo("ms-settings:taskbar") { UseShellExecute = true });
             };
             layout.Controls.Add(taskbarLink);
+
+            layout.Controls.Add(Heading("More ways to see batteries"));
+            hover.Text = "List all shown devices as soon as I point at an icon";
+            miniBar.Text = "Show a floating mini bar near the taskbar (drag to move)";
+            hover.AutoSize = miniBar.AutoSize = true;
+            hover.Checked = settings.ListOnHover;
+            miniBar.Checked = settings.ShowMiniBar;
+            layout.Controls.Add(hover);
+            layout.Controls.Add(miniBar);
 
             layout.Controls.Add(Heading("Updates and alerts"));
             refresh.Minimum = 10; refresh.Maximum = 3600; refresh.Increment = 10;
@@ -106,11 +115,26 @@ namespace BluetoothBatteryTray
             CancelButton = cancel;
         }
 
+        /// <summary>Adds devices that turned up while the window is open, keeping unsaved check marks.</summary>
+        public void AddDevices(IList<BtDevice> devices)
+        {
+            foreach (BtDevice d in devices)
+            {
+                bool listed = false;
+                foreach (DeviceItem item in deviceList.Items) listed |= item.Address == d.Address;
+                if (!listed)
+                    deviceList.Items.Add(new DeviceItem { Address = d.Address, Text = TrayApp.Describe(d) },
+                        settings.IsVisible(d.Address));
+            }
+        }
+
         void Apply()
         {
             for (int i = 0; i < deviceList.Items.Count; i++)
                 settings.SetVisible(((DeviceItem)deviceList.Items[i]).Address, deviceList.GetItemChecked(i));
             settings.OneIconPerDevice = perDevice.Checked;
+            settings.ListOnHover = hover.Checked;
+            settings.ShowMiniBar = miniBar.Checked;
             settings.RefreshSeconds = (int)refresh.Value;
             settings.NotifyWhenLow = notify.Checked;
             settings.LowThreshold = (int)threshold.Value;

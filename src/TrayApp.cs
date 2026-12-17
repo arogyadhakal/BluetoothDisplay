@@ -22,12 +22,12 @@ namespace BluetoothBatteryTray
         static int Main(string[] args)
         {
             bool demo = args.Contains("--demo");
-            Func<List<BtDevice>> source = demo ? (Func<List<BtDevice>>)DemoDevices : BluetoothDevices.Read;
+            Func<IEnumerable<List<BtDevice>>> source = demo ? (Func<IEnumerable<List<BtDevice>>>)DemoDevices : RealDevices;
 
             // Prints what the app sees and exits. Pipe or redirect the output to read it.
             if (args.Contains("--list"))
             {
-                foreach (BtDevice d in source())
+                foreach (BtDevice d in source().Last())
                     Console.WriteLine("{0}\t{1}", d.Address, TrayApp.Describe(d));
                 return 0;
             }
@@ -49,9 +49,22 @@ namespace BluetoothBatteryTray
             return 0;
         }
 
-        static List<BtDevice> DemoDevices()
+        // Each refresh gives the quick answer first, then one that includes slower Logitech devices.
+        static IEnumerable<List<BtDevice>> RealDevices()
         {
-            return new List<BtDevice>
+            List<BtDevice> bluetooth = BluetoothDevices.Read();
+            yield return Sorted(bluetooth.Concat(LogitechDevices.Cached));
+            yield return Sorted(bluetooth.Concat(LogitechDevices.Read()));
+        }
+
+        static List<BtDevice> Sorted(IEnumerable<BtDevice> devices)
+        {
+            return devices.OrderBy(d => d.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        }
+
+        static IEnumerable<List<BtDevice>> DemoDevices()
+        {
+            yield return new List<BtDevice>
             {
                 new BtDevice { Address = "000000000001", Name = "Demo headphones", Battery = 80, Connected = true },
                 new BtDevice { Address = "000000000002", Name = "Demo keyboard", Battery = 100, Connected = true },
@@ -65,21 +78,26 @@ namespace BluetoothBatteryTray
     public sealed class TrayApp : ApplicationContext
     {
         readonly Settings settings;
-        readonly Func<List<BtDevice>> source;
+        readonly Func<IEnumerable<List<BtDevice>>> source;
         readonly ContextMenuStrip menu = new ContextMenuStrip();
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         readonly Dictionary<string, NotifyIcon> icons = new Dictionary<string, NotifyIcon>();
         readonly HashSet<string> alerted = new HashSet<string>();
         List<BtDevice> connected = new List<BtDevice>();
+        readonly HoverPanel hover = new HoverPanel();
+        readonly SynchronizationContext ui;
+        MiniBar miniBar;
         SettingsForm settingsForm;
+        bool refreshing, exiting;
 
-        public TrayApp(Settings settings, Func<List<BtDevice>> source)
+        public TrayApp(Settings settings, Func<IEnumerable<List<BtDevice>>> source)
         {
             this.settings = settings;
             this.source = source;
-            menu.Opening += delegate { connected = ReadConnected(); BuildMenu(); };
+            ui = SynchronizationContext.Current;    // installed by the controls created above
+            menu.Opening += delegate { hover.HidePanel(); BuildMenu(); };
             // Icons are left alone while the menu is open: removing the icon that owns the menu closes it.
-            menu.Closed += delegate { UpdateIcons(); };
+            menu.Closed += delegate { UpdateDisplays(); };
             // Keep the menu open while device check marks are being clicked.
             menu.Closing += delegate(object sender, ToolStripDropDownClosingEventArgs e)
             {
@@ -102,13 +120,52 @@ namespace BluetoothBatteryTray
         {
             timer.Interval = settings.RefreshSeconds * 1000;
             timer.Start();
+            if (refreshing) return;
+            refreshing = true;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    foreach (List<BtDevice> devices in source())
+                    {
+                        List<BtDevice> found = devices.Where(d => d.Connected).ToList();
+                        ui.Post(delegate { ShowDevices(found); }, null);
+                    }
+                }
+                catch (Exception) { /* keep showing the last reading and try again next time */ }
+                ui.Post(delegate { refreshing = false; }, null);
+            });
+        }
+
+        void ShowDevices(List<BtDevice> devices)
+        {
+            if (exiting) return;
+            connected = devices;
+            if (settingsForm != null) settingsForm.AddDevices(connected);
             if (menu.Visible) return;
-            connected = ReadConnected();
-            UpdateIcons();
+            UpdateDisplays();
             NotifyLowBatteries();
         }
 
-        List<BtDevice> ReadConnected() { return source().Where(d => d.Connected).ToList(); }
+        void UpdateDisplays()
+        {
+            if (exiting) return;
+            UpdateIcons();
+            List<BtDevice> shown = connected.Where(d => settings.IsVisible(d.Address)).ToList();
+            bool light = IconPainter.IsTaskbarLight();
+            hover.SetDevices(shown, settings.LowThreshold, light);
+            if (settings.ShowMiniBar)
+            {
+                if (miniBar == null) miniBar = new MiniBar(settings, menu);
+                miniBar.SetDevices(shown, settings.LowThreshold, light);
+                miniBar.Place();
+            }
+            else if (miniBar != null)
+            {
+                miniBar.Dispose();
+                miniBar = null;
+            }
+        }
 
         void UpdateIcons()
         {
@@ -128,7 +185,7 @@ namespace BluetoothBatteryTray
             // Always keep one icon so the menu stays reachable.
             if (wanted.Count == 0)
             {
-                string reason = connected.Count == 0 ? "No Bluetooth devices connected"
+                string reason = connected.Count == 0 ? "No devices found"
                     : shown.Count == 0 ? "All devices are hidden. Right-click to show them."
                     : string.Join("\n", shown.Select(Describe));
                 wanted["none"] = Tuple.Create((int?)null, reason);
@@ -142,20 +199,27 @@ namespace BluetoothBatteryTray
                 IconPainter.Destroy(old.Icon);
                 old.Dispose();
             }
+            bool lightTaskbar = IconPainter.IsTaskbarLight();
             foreach (KeyValuePair<string, Tuple<int?, string>> entry in wanted)
             {
+                // Batteries change rarely, so most refreshes have nothing to redraw.
+                string look = entry.Value + "|" + settings.LowThreshold + "|" + lightTaskbar + "|" + settings.ListOnHover;
                 NotifyIcon icon;
-                if (!icons.TryGetValue(entry.Key, out icon))
+                if (icons.TryGetValue(entry.Key, out icon) && look.Equals(icon.Tag)) continue;
+                if (icon == null)
                 {
                     icons[entry.Key] = icon = new NotifyIcon { ContextMenuStrip = menu };
                     icon.MouseClick += OpenMenuOnLeftClick;
+                    icon.MouseMove += delegate { if (settings.ListOnHover && !menu.Visible) hover.PointerOnIcon(); };
                 }
                 Icon previous = icon.Icon;
-                icon.Icon = IconPainter.Draw(entry.Value.Item1, settings.LowThreshold);
+                icon.Icon = IconPainter.Draw(entry.Value.Item1, settings.LowThreshold, lightTaskbar);
                 IconPainter.Destroy(previous);
                 string text = entry.Value.Item2;
-                icon.Text = text.Length <= 63 ? text : text.Substring(0, 60) + "...";
+                // The list on hover replaces the standard tooltip, which appears late and has a length limit.
+                icon.Text = settings.ListOnHover ? "" : text.Length <= 63 ? text : text.Substring(0, 60) + "...";
                 icon.Visible = true;
+                icon.Tag = look;
             }
         }
 
@@ -189,7 +253,7 @@ namespace BluetoothBatteryTray
         {
             while (menu.Items.Count > 0) menu.Items[0].Dispose();
             if (connected.Count == 0)
-                menu.Items.Add(new ToolStripMenuItem("No Bluetooth devices connected") { Enabled = false });
+                menu.Items.Add(new ToolStripMenuItem("No devices found") { Enabled = false });
             foreach (BtDevice d in connected)
             {
                 string address = d.Address;
@@ -228,12 +292,16 @@ namespace BluetoothBatteryTray
                 settingsForm.ShowDialog();
             }
             settingsForm = null;
+            UpdateDisplays();
             RefreshDevices();
         }
 
         protected override void ExitThreadCore()
         {
+            exiting = true;
             timer.Stop();
+            hover.Dispose();
+            if (miniBar != null) miniBar.Dispose();
             foreach (NotifyIcon icon in icons.Values) { icon.Visible = false; icon.Dispose(); }
             icons.Clear();
             base.ExitThreadCore();
@@ -242,12 +310,16 @@ namespace BluetoothBatteryTray
 
     static class IconPainter
     {
-        public static Icon Draw(int? battery, int lowThreshold)
+        public static Color LowColor(bool light)
+        {
+            return light ? Color.FromArgb(196, 43, 28) : Color.FromArgb(255, 120, 110);
+        }
+
+        public static Icon Draw(int? battery, int lowThreshold, bool lightTaskbar)
         {
             int size = SystemInformation.SmallIconSize.Width;
-            bool lightTaskbar = IsTaskbarLight();
             Color color = !battery.HasValue ? Color.Gray
-                : battery <= lowThreshold ? (lightTaskbar ? Color.FromArgb(196, 43, 28) : Color.FromArgb(255, 120, 110))
+                : battery <= lowThreshold ? LowColor(lightTaskbar)
                 : lightTaskbar ? Color.Black : Color.White;
             string text = battery.HasValue ? battery.ToString() : "--";
 
@@ -284,7 +356,7 @@ namespace BluetoothBatteryTray
             icon.Dispose();
         }
 
-        static bool IsTaskbarLight()
+        public static bool IsTaskbarLight()
         {
             object value = Registry.GetValue(
                 @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",

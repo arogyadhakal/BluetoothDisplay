@@ -14,6 +14,9 @@ namespace BluetoothBatteryTray
         public int RefreshSeconds = 60;
         public bool NotifyWhenLow = true;
         public int LowThreshold = 20;
+        public bool ListOnHover = true;
+        public bool ShowMiniBar = false;
+        public int? BarRight, BarBottom;    // where the mini bar was dragged to; null for the default spot
 
         string path;
 

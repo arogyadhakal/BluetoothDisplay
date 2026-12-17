@@ -1,10 +1,12 @@
 # Bluetooth Battery Tray
 
-A small Windows tray app that shows the battery percentage of your connected Bluetooth devices next to the clock.
+A small Windows tray app that shows the battery percentage of your connected Bluetooth devices, and of Logitech devices on a USB receiver, next to the clock.
 
 - The tray icon is the battery number. It turns red when the battery is low.
 - Click or right-click the icon to choose which devices are shown, or to open Settings.
-- Settings covers one icon per device or a single icon with the lowest battery, the refresh interval, low battery notifications, and starting with Windows.
+- Point at the icon to see every shown device at once, without the usual tooltip delay. You can turn this off in Settings.
+- An optional mini bar floats near the taskbar with all shown devices. Turn it on in Settings, drag it where you want it, and right-click it for the menu. It hides while a full screen app is running.
+- Settings also covers one icon per device or a single icon with the lowest battery, the refresh interval, low battery notifications, and starting with Windows.
 
 ## Build and run
 
@@ -19,7 +21,15 @@ Windows 11 puts new tray icons behind the `^` arrow. To keep the icon visible, d
 
 ## Which devices work
 
-The app shows the battery level that Windows itself reports, the same one as in **Settings > Bluetooth & devices**. Bluetooth LE devices with the standard battery service and most hands-free headsets report one. Devices that only share it through the maker's own app appear as "battery not reported".
+**Bluetooth devices:** the app shows the battery level that Windows itself reports, the same one as in **Settings > Bluetooth & devices**. Bluetooth LE devices with the standard battery service and most hands-free headsets report one. Devices that only share it through the maker's own app appear as "battery not reported".
+
+**Logitech devices on a USB receiver:** Windows does not know these levels, so the app asks the device directly using Logitech's HID++ 2.0 protocol. Tested with a G502 LIGHTSPEED on a Lightspeed receiver. Other Lightspeed, Unifying and Bolt devices that support HID++ 2.0 should work too. Some mice report only a voltage, so their percentage is an estimate and can differ a little from G HUB. A sleeping mouse keeps its last known level for 30 minutes.
+
+Wireless receivers from other brands are not supported, because each brand uses its own protocol.
+
+## Power use
+
+The app sleeps between refreshes (every 60 seconds by default) and only redraws when a level changes. It asks Logitech devices every 5 minutes, or at each refresh while one is not answering.
 
 ## Command line options
 
