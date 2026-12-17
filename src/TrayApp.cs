@@ -81,7 +81,8 @@ namespace BluetoothBatteryTray
         readonly Func<IEnumerable<List<BtDevice>>> source;
         readonly ContextMenuStrip menu = new ContextMenuStrip();
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-        readonly Dictionary<string, NotifyIcon> icons = new Dictionary<string, NotifyIcon>();
+        // Reused, never replaced: Windows forgets that an icon was pinned to the taskbar if it is recreated.
+        readonly List<NotifyIcon> icons = new List<NotifyIcon>();
         readonly HashSet<string> alerted = new HashSet<string>();
         List<BtDevice> connected = new List<BtDevice>();
         readonly HoverPanel hover = new HoverPanel();
@@ -175,17 +176,17 @@ namespace BluetoothBatteryTray
         void UpdateIcons()
         {
             List<BtDevice> shown = connected.Where(d => settings.IsVisible(d.Address)).ToList();
-            var wanted = new Dictionary<string, Tuple<int?, string>>();
+            var wanted = new List<Tuple<int?, string>>();
 
             if (settings.OneIconPerDevice)
             {
                 foreach (BtDevice d in shown.Where(d => d.Battery.HasValue))
-                    wanted[d.Address] = Tuple.Create(d.Battery, Describe(d));
+                    wanted.Add(Tuple.Create(d.Battery, Describe(d)));
             }
             else if (shown.Any(d => d.Battery.HasValue))
             {
-                wanted["all"] = Tuple.Create(shown.Min(d => d.Battery),
-                    string.Join("\n", shown.OrderBy(d => d.Battery ?? 101).Select(Describe)));
+                wanted.Add(Tuple.Create(shown.Min(d => d.Battery),
+                    string.Join("\n", shown.OrderBy(d => d.Battery ?? 101).Select(Describe))));
             }
             // Always keep one icon so the menu stays reachable.
             if (wanted.Count == 0)
@@ -193,34 +194,32 @@ namespace BluetoothBatteryTray
                 string reason = connected.Count == 0 ? "No devices found"
                     : shown.Count == 0 ? "All devices are hidden. Right-click to show them."
                     : string.Join("\n", shown.Select(Describe));
-                wanted["none"] = Tuple.Create((int?)null, reason);
+                wanted.Add(Tuple.Create((int?)null, reason));
             }
 
-            foreach (string key in icons.Keys.Where(k => !wanted.ContainsKey(k)).ToList())
+            for (int i = wanted.Count; i < icons.Count; i++)
             {
-                NotifyIcon old = icons[key];
-                icons.Remove(key);
-                old.Visible = false;
-                IconPainter.Destroy(old.Icon);
-                old.Dispose();
+                icons[i].Visible = false;
+                icons[i].Tag = null;
             }
             bool lightTaskbar = IconPainter.IsTaskbarLight();
-            foreach (KeyValuePair<string, Tuple<int?, string>> entry in wanted)
+            for (int i = 0; i < wanted.Count; i++)
             {
                 // Batteries change rarely, so most refreshes have nothing to redraw.
-                string look = entry.Value + "|" + settings.LowThreshold + "|" + lightTaskbar + "|" + settings.OneIconPerDevice;
-                NotifyIcon icon;
-                if (icons.TryGetValue(entry.Key, out icon) && look.Equals(icon.Tag)) continue;
-                if (icon == null)
+                string look = wanted[i] + "|" + settings.LowThreshold + "|" + lightTaskbar + "|" + settings.OneIconPerDevice;
+                if (i == icons.Count)
                 {
-                    icons[entry.Key] = icon = new NotifyIcon { ContextMenuStrip = menu };
-                    icon.MouseClick += OpenMenuOnLeftClick;
-                    icon.MouseMove += delegate { if (!settings.OneIconPerDevice && !menu.Visible) hover.PointerOnIcon(); };
+                    var added = new NotifyIcon { ContextMenuStrip = menu };
+                    added.MouseClick += OpenMenuOnLeftClick;
+                    added.MouseMove += delegate { if (!settings.OneIconPerDevice && !menu.Visible) hover.PointerOnIcon(); };
+                    icons.Add(added);
                 }
+                NotifyIcon icon = icons[i];
+                if (look.Equals(icon.Tag)) continue;
                 Icon previous = icon.Icon;
-                icon.Icon = IconPainter.Draw(entry.Value.Item1, settings.LowThreshold, lightTaskbar);
+                icon.Icon = IconPainter.Draw(wanted[i].Item1, settings.LowThreshold, lightTaskbar);
                 IconPainter.Destroy(previous);
-                string text = entry.Value.Item2;
+                string text = wanted[i].Item2;
                 // With a single icon the hover list replaces the standard tooltip, which is slow and short.
                 icon.Text = !settings.OneIconPerDevice ? "" : text.Length <= 63 ? text : text.Substring(0, 60) + "...";
                 icon.Visible = true;
@@ -247,9 +246,7 @@ namespace BluetoothBatteryTray
                 if (d.Battery > settings.LowThreshold) alerted.Remove(d.Address);
                 else if (settings.NotifyWhenLow && settings.IsVisible(d.Address) && alerted.Add(d.Address))
                 {
-                    NotifyIcon icon;
-                    if (!icons.TryGetValue(d.Address, out icon)) icon = icons.Values.First();
-                    icon.ShowBalloonTip(5000, "Low battery", d.Name + " is at " + d.Battery + "%", ToolTipIcon.Warning);
+                    icons[0].ShowBalloonTip(5000, "Low battery", d.Name + " is at " + d.Battery + "%", ToolTipIcon.Warning);
                 }
             }
         }
@@ -308,7 +305,7 @@ namespace BluetoothBatteryTray
             timer.Stop();
             hover.Dispose();
             if (miniBar != null) miniBar.Dispose();
-            foreach (NotifyIcon icon in icons.Values) { icon.Visible = false; icon.Dispose(); }
+            foreach (NotifyIcon icon in icons) { icon.Visible = false; icon.Dispose(); }
             icons.Clear();
             base.ExitThreadCore();
         }

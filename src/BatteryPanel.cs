@@ -124,11 +124,23 @@ namespace BluetoothBatteryTray
         {
             lastOnIcon = Cursor.Position;
             if (Visible) return;
-            Point wanted = new Point(lastOnIcon.X - Width / 2, lastOnIcon.Y - Height - Font.Height * 3 / 2);
-            Location = Clamp(wanted, Size, Screen.FromPoint(lastOnIcon).WorkingArea);
+            PlaceAboveIcon();
             Show();
             BringToFront();
             watch.Start();
+        }
+
+        void PlaceAboveIcon()
+        {
+            Point wanted = new Point(lastOnIcon.X - Width / 2, lastOnIcon.Y - Height - Font.Height * 3 / 2);
+            Location = Clamp(wanted, Size, Screen.FromPoint(lastOnIcon).WorkingArea);
+        }
+
+        // A device can turn up while the list is open.
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (Visible) PlaceAboveIcon();
         }
 
         public void HidePanel() { watch.Stop(); Hide(); }

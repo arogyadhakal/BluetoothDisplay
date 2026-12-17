@@ -19,7 +19,23 @@ Nothing needs installing. The build uses the C# compiler that is included with W
 
 Windows 11 puts new tray icons behind the `^` arrow. To keep the icon visible, drag it from there onto the taskbar, or use the link in Settings.
 
-The app is not code signed, so Windows may block a build when Smart App Control is on (**Windows Security > App & browser control**). Windows has no exception for a single app.
+## If Windows blocks the app (Smart App Control)
+
+You may see "An Application Control policy has blocked this file", or a message that Smart App Control blocked the app. The app is not code signed, and Smart App Control blocks unsigned apps it does not recognize. It judges every build separately, so one build can run and the next one can be blocked.
+
+Windows has no exception for a single app. If your build is blocked, Smart App Control has to be off for the app to run, including when it starts with Windows:
+
+1. Open **Windows Security > App & browser control > Smart App Control settings**.
+2. Select **Off**.
+
+**Know the risks before you turn it off:**
+
+- It turns off for the whole PC, not just for this app. Windows stops blocking other unknown or unsigned apps too, including harmful ones.
+- Microsoft Defender Antivirus and SmartScreen are separate features and stay on, but you lose a layer that blocks unknown apps before they run.
+- You may not be able to turn it back on easily. Recent Windows 11 updates allow it, but older versions need Windows to be reset or reinstalled.
+- If you turn it back on, it may block this app again.
+
+Only turn it off if you accept this. Read the source and build the app yourself instead of running a copy from someone else. If Smart App Control is already off, or your build runs, you do not need to change anything.
 
 ## Which devices work
 
