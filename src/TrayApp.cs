@@ -37,13 +37,9 @@ namespace BluetoothBatteryTray
                 return 0;
             }
 
-            // Turns on starting with Windows and the keep-alive check without opening the app.
+            // Ignore launches from the retired scheduled task on older installations.
+            if (args.Contains("--keep-alive")) return 0;
             if (args.Contains("--enable-startup")) { Startup.Enabled = true; return 0; }
-
-            // The keep-alive check leaves the app closed if the user chose Exit; any other start clears that.
-            bool keepAlive = args.Contains(Startup.KeepAliveArgument);
-            if (keepAlive && Startup.ExitedByUser) return 0;
-            if (!keepAlive && !demo) Startup.ExitedByUser = false;
 
             int configIndex = Array.IndexOf(args, "--config");
             string configPath = configIndex >= 0 && configIndex + 1 < args.Length
@@ -290,11 +286,7 @@ namespace BluetoothBatteryTray
             menu.Items.Add(new ToolStripSeparator());
             // Posted so the menu finishes handling the click before the window starts taking input.
             menu.Items.Add("Settings...", null, delegate { ui.Post(delegate { OpenSettings(); }, null); });
-            menu.Items.Add("Exit", null, delegate
-            {
-                if (!Program.demo) Startup.ExitedByUser = true;
-                ExitThread();
-            });
+            menu.Items.Add("Exit", null, delegate { ExitThread(); });
         }
 
         public void OpenSettingsWhenReady()

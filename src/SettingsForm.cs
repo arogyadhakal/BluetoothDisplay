@@ -95,7 +95,7 @@ namespace BluetoothBatteryTray
             threshold.AccessibleName = "Low battery percentage";
             layout.Controls.Add(Row(notify, threshold, Caption("%")));
 
-            startup.Text = "Start with Windows and keep it running";
+            startup.Text = "Start when I sign in to Windows";
             startup.AutoSize = true;
             startup.Checked = Startup.Enabled;
             layout.Controls.Add(startup);
@@ -116,10 +116,18 @@ namespace BluetoothBatteryTray
         {
             foreach (BtDevice d in devices)
             {
-                bool listed = false;
-                foreach (DeviceItem item in deviceList.Items) listed |= item.Address == d.Address;
-                if (!listed)
-                    deviceList.Items.Add(new DeviceItem { Address = d.Address, Text = TrayApp.Describe(d) },
+                string text = TrayApp.Describe(d);
+                int i = 0;
+                while (i < deviceList.Items.Count && ((DeviceItem)deviceList.Items[i]).Address != d.Address) i++;
+                if (i < deviceList.Items.Count)
+                {
+                    var item = (DeviceItem)deviceList.Items[i];
+                    if (item.Text == text) continue;
+                    item.Text = text;
+                    deviceList.Items[i] = item;
+                }
+                else
+                    deviceList.Items.Add(new DeviceItem { Address = d.Address, Text = text },
                         settings.IsVisible(d.Address));
             }
         }

@@ -6,13 +6,13 @@ A small Windows tray app that shows the battery percentage of your connected Blu
 - Click or right-click the icon to choose which devices are shown, or to open Settings.
 - Choose one of two icon styles in Settings: **one icon per device**, or **one icon with the lowest battery** that lists every shown device as soon as you point at it.
 - An optional mini bar floats near the taskbar with all shown devices. Turn it on in Settings, drag it where you want it, and right-click it for the menu. It hides while a full screen app is running.
-- Settings also covers the refresh interval, low battery notifications, and **Start with Windows and keep it running**.
+- Settings also covers the refresh interval, low battery notifications, and **Start when I sign in to Windows**.
 
 ## Keeping it running
 
-With **Start with Windows and keep it running** on, the app starts when you sign in. A scheduled task named `BluetoothBatteryTray` also checks every 5 minutes and starts the app again if it has stopped, for example after a crash or if another program closed it. When the app is already running, the check ends right away.
+With **Start when I sign in to Windows** enabled, Windows launches one tray process at sign-in using your account's Run entry. It stays open until you choose **Exit**, end the process, or sign out. If it closes unexpectedly, open it again manually. There is no periodic relaunch.
 
-Choose **Exit** from the menu to close the app and keep it closed. It starts again the next time you sign in, or when you open it yourself. To turn all of this off, untick the option in Settings.
+If you're upgrading from a version that created a scheduled task, remove the old task once with `Unregister-ScheduledTask -TaskName BluetoothBatteryTray -TaskPath '\' -Confirm:$false`. This leaves your sign-in entry intact.
 
 To turn it on without opening Settings, run `.\dist\BluetoothBatteryTray.exe --enable-startup`.
 
@@ -51,13 +51,13 @@ Only turn it off if you accept this. Read the source and build the app yourself 
 
 **Bluetooth devices:** the app shows the battery level that Windows itself reports, the same one as in **Settings > Bluetooth & devices**. Bluetooth LE devices with the standard battery service and most hands-free headsets report one. Devices that only share it through the maker's own app appear as "battery not reported".
 
-**Logitech devices on a USB receiver:** Windows does not know these levels, so the app asks the device directly using Logitech's HID++ 2.0 protocol. Tested with a G502 LIGHTSPEED on a Lightspeed receiver. Other Lightspeed, Unifying and Bolt devices that support HID++ 2.0 should work too. Some mice report only a voltage, so their percentage is an estimate and can differ a little from G HUB. A mouse that lies still goes to sleep and cannot answer, so it may only show up once you move it. After that it keeps its last known level for 12 hours. If you pair another device to the receiver, restart the app.
+**Logitech devices on a USB receiver:** Windows does not know these levels, so the app asks the device directly using Logitech's HID++ 2.0 protocol. Tested with a G502 LIGHTSPEED on a Lightspeed receiver. Other Lightspeed, Unifying and Bolt devices that support HID++ 2.0 should work too. Some mice report only a voltage, so their percentage is an estimate and can differ a little from G HUB. A mouse that lies still goes to sleep and cannot answer, so it may only show up once you move it. After that it keeps its last known level for 12 hours. The app checks for newly paired devices on each refresh.
 
 Wireless receivers from other brands are not supported, because each brand uses its own protocol.
 
 ## Power use
 
-The app sleeps between refreshes (every 60 seconds by default) and only redraws when a level changes. It asks Logitech devices every 5 minutes, or at each refresh until a new one has answered.
+The app sleeps between refreshes (every 60 seconds by default) and only redraws when a level changes. It retries dropped Logitech requests in the background.
 
 ## Command line options
 
@@ -67,6 +67,6 @@ The app sleeps between refreshes (every 60 seconds by default) and only redraws 
 | `--settings` | Open the Settings window at launch |
 | `--demo` | Use made-up devices instead of real ones |
 | `--config <file>` | Use a different settings file |
-| `--enable-startup` | Turn on Start with Windows and keep it running, then exit |
+| `--enable-startup` | Turn on Start when I sign in to Windows, then exit |
 
 Settings are stored in `%APPDATA%\BluetoothBatteryTray\settings.json`.

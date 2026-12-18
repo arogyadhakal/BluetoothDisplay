@@ -19,11 +19,7 @@ namespace BluetoothBatteryTray
     /// </summary>
     public static class LogitechDevices
     {
-        // Asking uses the mouse's radio, so do it far less often than the Windows lookup.
-        static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(5);
-        // A mouse dozes seconds after it stops moving. The receiver holds the question and the answer
-        // arrives once the mouse moves again, so leave plenty of time. Waiting costs no CPU.
-        const int WakeUpMs = 40000;
+        const int DiscoveryMs = 3000;
         // Keep the last level of a mouse that stays silent, for example overnight.
         static readonly TimeSpan KeepSilentDevice = TimeSpan.FromHours(12);
 
@@ -38,41 +34,27 @@ namespace BluetoothBatteryTray
         }
 
         static readonly Dictionary<string, Slot> slots = new Dictionary<string, Slot>();
-        // A receiver is busy for over a second per question to an empty slot, so ask those only once.
-        static readonly HashSet<string> empty = new HashSet<string>();
         static volatile List<BtDevice> cached = new List<BtDevice>();
-        static DateTime lastPoll = DateTime.MinValue;
-        static string lastReceivers = "";
-        static bool waitingForNewDevice;
 
         /// <summary>The latest known levels. Safe to read from any thread and never waits.</summary>
         public static List<BtDevice> Cached { get { return cached; } }
 
         /// <summary>
-        /// Asks the devices when it is time to. Can block for over a minute if one is dozing, so run
-        /// it in the background and never twice at once.
+        /// Run once per refresh on a background thread, never twice at once.
         /// </summary>
         public static void Poll()
         {
             Dictionary<string, List<string>> receivers = FindReceivers();
-            string receiverList = string.Join("|", receivers.Keys.OrderBy(k => k));
-            DateTime now = DateTime.UtcNow;
             foreach (string key in slots.Keys.ToList())
                 if (!receivers.ContainsKey(key.Substring(0, key.LastIndexOf('/')))) slots.Remove(key);
 
-            if (receiverList != lastReceivers || waitingForNewDevice || now - lastPoll >= PollInterval)
-            {
-                if (receiverList != lastReceivers) empty.Clear();
-                lastReceivers = receiverList;
-                lastPoll = now;
-                waitingForNewDevice = false;
-                foreach (KeyValuePair<string, List<string>> receiver in receivers)
-                    Query(receiver.Key, receiver.Value);
-            }
+            foreach (KeyValuePair<string, List<string>> receiver in receivers)
+                Query(receiver.Key, receiver.Value);
+
             cached = slots.Values
                 .Where(s => s.Battery.HasValue && DateTime.UtcNow - s.Seen < KeepSilentDevice)
                 .GroupBy(s => s.Address).Select(g => g.OrderByDescending(s => s.Seen).First())
-                .Select(s => new BtDevice { Address = s.Address, Name = s.Name, Battery = s.Battery, Connected = true })
+                .Select(s => new BtDevice { Address = s.Address, Name = s.Name ?? "Logitech device", Battery = s.Battery, Connected = true })
                 .ToList();
         }
         /// <summary>Logitech USB interfaces, with the HID collections of one interface grouped together.</summary>
@@ -104,36 +86,30 @@ namespace BluetoothBatteryTray
                 // Every HID++ 2.0 device has the device information feature. Ask all addresses at once so
                 // one dozing device does not hold up the rest. 0xFF is a device on its own cable; 1 to 6
                 // are the pairing slots of a receiver, where empty ones refuse.
-                var waiting = new HashSet<byte>(new byte[] { 0xFF, 1, 2, 3, 4, 5, 6 }
-                    .Where(i => !empty.Contains(receiver + "/" + i)));
-                foreach (byte index in waiting) if (!channel.AskFeature(index, 0x0003)) return;
-
-                Stopwatch clock = Stopwatch.StartNew();
-                byte answered, feature;
-                while (waiting.Count > 0
-                    && channel.NextAnswer(WakeUpMs - (int)clock.ElapsedMilliseconds, out answered, out feature))
+                var waiting = new HashSet<byte> { 0xFF, 1, 2, 3, 4, 5, 6 };
+                for (int attempt = 0; attempt < 2 && waiting.Count > 0; attempt++)
                 {
-                    if (!waiting.Remove(answered)) continue;
-                    string key = receiver + "/" + answered;
-                    if (feature == 0)
+                    foreach (byte index in waiting) if (!channel.AskFeature(index, 0x0003)) return;
+                    Stopwatch clock = Stopwatch.StartNew();
+                    byte answered, feature;
+                    while (waiting.Count > 0
+                        && channel.NextAnswer(DiscoveryMs - (int)clock.ElapsedMilliseconds, out answered, out feature))
                     {
-                        slots.Remove(key);
-                        empty.Add(key);
-                        continue;
-                    }
+                        if (!waiting.Remove(answered)) continue;
+                        string key = receiver + "/" + answered;
+                        if (feature == 0)
+                        {
+                            slots.Remove(key);
+                            continue;
+                        }
 
-                    Slot slot;
-                    if (!slots.TryGetValue(key, out slot) || slot.InfoFeature != feature)
-                        slots[key] = slot = new Slot { InfoFeature = feature };
-                    try { Update(channel, answered, slot); }
-                    catch (TimeoutException) { if (!slot.Battery.HasValue) waitingForNewDevice = true; }
-                    if (answered == 0xFF) return;
-                }
-                foreach (byte index in waiting)
-                {
-                    Slot slot;
-                    if (index != 0xFF && (!slots.TryGetValue(receiver + "/" + index, out slot) || !slot.Battery.HasValue))
-                        waitingForNewDevice = true;
+                        Slot slot;
+                        if (!slots.TryGetValue(key, out slot) || slot.InfoFeature != feature)
+                            slots[key] = slot = new Slot { InfoFeature = feature };
+                        try { Update(channel, answered, slot); }
+                        catch (TimeoutException) { /* retry next refresh */ }
+                        if (answered == 0xFF) return;
+                    }
                 }
             }
         }
@@ -153,20 +129,23 @@ namespace BluetoothBatteryTray
             }
             if (slot.BatteryKind == 0)
             {
-                foreach (int kind in new[] { 0x1004, 0x1000, 0x1001 })
+                // A lost feature lookup should not prevent trying the other battery formats.
+                foreach (int kind in new[] { 0x1000, 0x1001, 0x1004 })
                 {
-                    slot.BatteryFeature = channel.FeatureIndex(index, kind);
+                    try { slot.BatteryFeature = channel.FeatureIndex(index, kind, 3000); }
+                    catch (TimeoutException) { slot.BatteryFeature = 0; }
                     if (slot.BatteryFeature == 0) continue;
                     slot.BatteryKind = kind;
                     break;
                 }
-                if (slot.BatteryKind == 0) return;      // no battery, for example a wired keyboard
+                if (slot.BatteryKind == 0) return;
             }
-            if (slot.Name == null) slot.Name = ReadName(channel, index) ?? "Logitech device";
             int? battery = ReadBattery(channel, index, slot);
             if (!battery.HasValue) return;
             slot.Battery = battery;
             slot.Seen = DateTime.UtcNow;
+            // Keep the reading even if the mouse sleeps during the multi-part name lookup.
+            if (slot.Name == null) slot.Name = ReadName(channel, index);
         }
 
         static int? ReadBattery(HidppChannel channel, byte index, Slot slot)
@@ -231,7 +210,8 @@ namespace BluetoothBatteryTray
     {
         const byte LongReport = 0x11;
         const int LongLength = 20;
-        const int TimeoutMs = 30000;     // it may doze off between questions, or queue behind empty slots
+        const int TimeoutMs = 5000;
+        const int RetryMs = 850;
         const byte AskId = 7;       // marks AskFeature questions; Request uses 8 to 15
 
         readonly List<FileStream> streams = new List<FileStream>();
@@ -300,26 +280,39 @@ namespace BluetoothBatteryTray
             }
         }
 
-        public byte FeatureIndex(byte device, int feature)
+        public byte FeatureIndex(byte device, int feature, int timeoutMs = TimeoutMs)
         {
-            byte[] reply = Request(device, 0, 0, (byte)(feature >> 8), (byte)feature);
+            byte[] reply = RequestWithin(timeoutMs, device, 0, 0, (byte)(feature >> 8), (byte)feature);
             return reply == null ? (byte)0 : reply[0];
         }
 
         /// <summary>Returns the reply's parameters, or null when refused. Throws TimeoutException on silence.</summary>
         public byte[] Request(byte device, byte feature, byte function, params byte[] parameters)
         {
+            return RequestWithin(TimeoutMs, device, feature, function, parameters);
+        }
+
+        byte[] RequestWithin(int timeoutMs, byte device, byte feature, byte function, params byte[] parameters)
+        {
             // The low four bits are echoed back. A new value per request keeps a late reply to an earlier
             // question, or a reply meant for other Logitech software, from being taken for this one's.
             softwareId = softwareId >= 15 ? 8 : Math.Max(8, softwareId + 1);
             byte call = (byte)(function << 4 | softwareId);
-            if (!Send(device, feature, call, parameters)) throw new TimeoutException();
-
+            // A sleeping LIGHTSPEED mouse can drop a read entirely. Repeat the same
+            // read with the same ID so a delayed reply still satisfies this request.
             Stopwatch clock = Stopwatch.StartNew();
-            byte[] reply;
-            while (clock.ElapsedMilliseconds < TimeoutMs
-                && replies.TryTake(out reply, Math.Max(0, TimeoutMs - (int)clock.ElapsedMilliseconds)))
+            int nextSend = 0;
+            while (clock.ElapsedMilliseconds < timeoutMs)
             {
+                int elapsed = (int)clock.ElapsedMilliseconds;
+                if (elapsed >= nextSend)
+                {
+                    if (!Send(device, feature, call, parameters)) throw new TimeoutException();
+                    nextSend = elapsed + RetryMs;
+                }
+                byte[] reply;
+                int wait = Math.Min(nextSend, timeoutMs) - (int)clock.ElapsedMilliseconds;
+                if (wait <= 0 || !replies.TryTake(out reply, wait)) continue;
                 bool ask = reply[2] == 0 ? reply[3] == AskId : reply[2] == 0x8F && reply[3] == 0 && reply[4] == AskId;
                 if (ask) setAside.Enqueue(reply);
                 if (ask || reply[1] != device) continue;
