@@ -6,7 +6,17 @@ A small Windows tray app that shows the battery percentage of your connected Blu
 - Click or right-click the icon to choose which devices are shown, or to open Settings.
 - Choose one of two icon styles in Settings: **one icon per device**, or **one icon with the lowest battery** that lists every shown device as soon as you point at it.
 - An optional mini bar floats near the taskbar with all shown devices. Turn it on in Settings, drag it where you want it, and right-click it for the menu. It hides while a full screen app is running.
-- Settings also covers the refresh interval, low battery notifications, and starting with Windows.
+- Settings also covers the refresh interval, low battery notifications, and **Start with Windows and keep it running**.
+
+## Keeping it running
+
+With **Start with Windows and keep it running** on, the app starts when you sign in. A scheduled task named `BluetoothBatteryTray` also checks every 5 minutes and starts the app again if it has stopped, for example after a crash or if another program closed it. When the app is already running, the check ends right away.
+
+Choose **Exit** from the menu to close the app and keep it closed. It starts again the next time you sign in, or when you open it yourself. To turn all of this off, untick the option in Settings.
+
+To turn it on without opening Settings, run `.\dist\BluetoothBatteryTray.exe --enable-startup`.
+
+If you move the app to another folder, turn the option off and on again so Windows finds it in the new place.
 
 ## Build and run
 
@@ -57,5 +67,6 @@ The app sleeps between refreshes (every 60 seconds by default) and only redraws 
 | `--settings` | Open the Settings window at launch |
 | `--demo` | Use made-up devices instead of real ones |
 | `--config <file>` | Use a different settings file |
+| `--enable-startup` | Turn on Start with Windows and keep it running, then exit |
 
 Settings are stored in `%APPDATA%\BluetoothBatteryTray\settings.json`.

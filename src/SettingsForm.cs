@@ -95,7 +95,7 @@ namespace BluetoothBatteryTray
             threshold.AccessibleName = "Low battery percentage";
             layout.Controls.Add(Row(notify, threshold, Caption("%")));
 
-            startup.Text = "Start with Windows";
+            startup.Text = "Start with Windows and keep it running";
             startup.AutoSize = true;
             startup.Checked = Startup.Enabled;
             layout.Controls.Add(startup);

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Security;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -71,29 +73,110 @@ namespace BluetoothBatteryTray
         }
     }
 
-    /// <summary>"Start with Windows", stored in the current user's Run key.</summary>
+    /// <summary>
+    /// "Start with Windows and keep running": a Run entry starts the app at sign-in, and a scheduled task
+    /// starts it again every 5 minutes if it has stopped for any reason other than the user choosing Exit.
+    /// A start while it is already running ends at once, so the check costs almost nothing.
+    /// </summary>
     public static class Startup
     {
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        const string ValueName = "BluetoothBatteryTray";
+        const string Name = "BluetoothBatteryTray";
+        public const string KeepAliveArgument = "--keep-alive";
 
         static string Command { get { return "\"" + Application.ExecutablePath + "\""; } }
+
+        static string ExitedFlag
+        {
+            get
+            {
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    Name, "exited-by-user");
+            }
+        }
+
+        /// <summary>Remembers that the user chose Exit, so the keep-alive check leaves the app closed.</summary>
+        public static bool ExitedByUser
+        {
+            get { return File.Exists(ExitedFlag); }
+            set
+            {
+                try
+                {
+                    if (!value) { File.Delete(ExitedFlag); return; }
+                    Directory.CreateDirectory(Path.GetDirectoryName(ExitedFlag));
+                    File.WriteAllText(ExitedFlag, DateTime.Now.ToString("o"));
+                }
+                catch (Exception) { }
+            }
+        }
 
         public static bool Enabled
         {
             get
             {
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKey))
-                    return key != null && string.Equals(key.GetValue(ValueName) as string, Command,
-                        StringComparison.OrdinalIgnoreCase);
+                    if (key == null || !string.Equals(key.GetValue(Name) as string, Command,
+                        StringComparison.OrdinalIgnoreCase)) return false;
+                return Schtasks("/Query /TN \"" + Name + "\"") == 0;
             }
             set
             {
                 using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey))
                 {
-                    if (value) key.SetValue(ValueName, Command);
-                    else key.DeleteValue(ValueName, false);
+                    if (value) key.SetValue(Name, Command);
+                    else key.DeleteValue(Name, false);
                 }
+                if (!value)
+                {
+                    Schtasks("/Delete /F /TN \"" + Name + "\"");
+                    return;
+                }
+                string xml = Path.Combine(Path.GetTempPath(), Name + "-task.xml");
+                File.WriteAllText(xml, TaskXml(), System.Text.Encoding.Unicode);
+                try
+                {
+                    if (Schtasks("/Create /F /TN \"" + Name + "\" /XML \"" + xml + "\"") != 0)
+                        throw new InvalidOperationException("Windows Task Scheduler refused the keep-alive task.");
+                }
+                finally { File.Delete(xml); }
+            }
+        }
+
+        static string TaskXml()
+        {
+            string start = DateTime.Now.AddMinutes(1).ToString("yyyy-MM-dd'T'HH:mm:ss");
+            return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n" +
+                "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n" +
+                "  <RegistrationInfo><Description>Restarts Bluetooth Battery Tray if it stopped.</Description></RegistrationInfo>\n" +
+                "  <Triggers><TimeTrigger><StartBoundary>" + start + "</StartBoundary>" +
+                "<Repetition><Interval>PT5M</Interval></Repetition><Enabled>true</Enabled></TimeTrigger></Triggers>\n" +
+                "  <Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType>" +
+                "<RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\n" +
+                "  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>" +
+                "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>" +
+                "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable>" +
+                "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority></Settings>\n" +
+                "  <Actions Context=\"Author\"><Exec><Command>" + SecurityElement.Escape(Application.ExecutablePath) +
+                "</Command><Arguments>" + KeepAliveArgument + "</Arguments></Exec></Actions>\n" +
+                "</Task>\n";
+        }
+
+        static int Schtasks(string arguments)
+        {
+            var info = new ProcessStartInfo("schtasks.exe", arguments)
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using (Process p = Process.Start(info))
+            {
+                p.StandardOutput.ReadToEnd();
+                p.StandardError.ReadToEnd();
+                p.WaitForExit();
+                return p.ExitCode;
             }
         }
     }

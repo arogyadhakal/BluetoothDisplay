@@ -18,10 +18,12 @@ namespace BluetoothBatteryTray
 {
     static class Program
     {
+        public static bool demo;   // made-up devices; leaves the real startup settings alone
+
         [STAThread]
         static int Main(string[] args)
         {
-            bool demo = args.Contains("--demo");
+            demo = args.Contains("--demo");
             // "source" answers at once; "poll" may wait a while for a dozing mouse to wake up.
             Func<List<BtDevice>> source = demo ? (Func<List<BtDevice>>)DemoDevices : RealDevices;
             Action poll = demo ? (Action)delegate { } : LogitechDevices.Poll;
@@ -34,6 +36,14 @@ namespace BluetoothBatteryTray
                     Console.WriteLine("{0}\t{1}", d.Address, TrayApp.Describe(d));
                 return 0;
             }
+
+            // Turns on starting with Windows and the keep-alive check without opening the app.
+            if (args.Contains("--enable-startup")) { Startup.Enabled = true; return 0; }
+
+            // The keep-alive check leaves the app closed if the user chose Exit; any other start clears that.
+            bool keepAlive = args.Contains(Startup.KeepAliveArgument);
+            if (keepAlive && Startup.ExitedByUser) return 0;
+            if (!keepAlive && !demo) Startup.ExitedByUser = false;
 
             int configIndex = Array.IndexOf(args, "--config");
             string configPath = configIndex >= 0 && configIndex + 1 < args.Length
@@ -280,7 +290,11 @@ namespace BluetoothBatteryTray
             menu.Items.Add(new ToolStripSeparator());
             // Posted so the menu finishes handling the click before the window starts taking input.
             menu.Items.Add("Settings...", null, delegate { ui.Post(delegate { OpenSettings(); }, null); });
-            menu.Items.Add("Exit", null, delegate { ExitThread(); });
+            menu.Items.Add("Exit", null, delegate
+            {
+                if (!Program.demo) Startup.ExitedByUser = true;
+                ExitThread();
+            });
         }
 
         public void OpenSettingsWhenReady()
